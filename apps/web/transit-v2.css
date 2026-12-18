@@ -912,6 +912,14 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
   }
 }
 
+/* Leave room for all three map actions in the narrow two-column layout. */
+@media (max-width: 900px) {
+  .card-bar-title .meta {display:none}
+}
+@media (min-width: 761px) and (max-width: 900px) {
+  .map-actions .icon-button { padding-inline: 6px; }
+}
+
 /* --- Phone-first layout (<= 760px) --- */
 @media (max-width: 760px) {
   .shell { padding-inline: 16px; }
@@ -920,7 +928,6 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
   .main-grid{display:flex;flex-direction:column;gap:20px;align-items:stretch}
   .stop-card{order:1;height:auto}
   .map-card { order: 2; height: auto; }
-  .card-bar-title .meta {display:none}
   .map-wrapper {
     flex: none;
     height: clamp(300px, 46dvh, 400px);
