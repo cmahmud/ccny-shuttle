@@ -1,6 +1,6 @@
-const CACHE_NAME = "ccny-smart-shuttle-transit-v2";
+const CACHE_NAME = "ccny-smart-shuttle-transit-v3";
 const APP_SHELL = [
-  "/", "/index.html", "/compact-v17.css", "/transit-v1.css", "/compact-v22.js", "/compact-core-v10.js", "/route-data-v1.js", "/arrival-ui-v3.js", "/service-calendar-v1.js",
+  "/", "/index.html", "/transit-v2.css", "/compact-v22.js", "/compact-core-v10.js", "/route-data-v1.js", "/arrival-ui-v3.js", "/service-calendar-v1.js",
   "/favicon.svg", "/icon.svg", "/manifest.webmanifest"
 ];
 self.addEventListener("install", (event) => {
