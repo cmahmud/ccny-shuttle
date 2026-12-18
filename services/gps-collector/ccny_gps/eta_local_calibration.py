@@ -3,6 +3,7 @@
 All training outcomes precede issuance. Never publish these intervals as
 passenger-arrival confidence intervals: outcomes are GPS-geofence proxies.
 """
+from bisect import bisect_left
 from collections import defaultdict, Counter
 from datetime import timedelta
 from zoneinfo import ZoneInfo
@@ -12,7 +13,10 @@ from .eta_calibration import _time
 
 
 def _fit(history):
-    errors=[median(values) for values in history.values()]
+    return _fit_errors([median(values) for values in history.values()])
+
+
+def _fit_errors(errors):
     bias=median(errors)
     residuals=sorted(abs(x-bias) for x in errors)
     # Conservative finite-sample empirical quantile. Not a coverage guarantee.
@@ -43,28 +47,42 @@ def evaluate_local_calibration(rows, lookback_days=7, min_local_events=12,
             if band is None:continue
             clean.append((issued,done,key,row['stop'],band,error,source,row['horizon']))
         except (KeyError,TypeError,ValueError,OverflowError):continue
-    completed=sorted(clean,key=lambda x:x[1]); upcoming=sorted(clean,key=lambda x:x[0]); cursor=0
-    past=[]; scored=[]; choices=Counter()
-    for issued,done,key,stop,band,error,source,horizon in upcoming:
-        while cursor<len(completed) and completed[cursor][1]<issued:
-            past.append(completed[cursor]);cursor+=1
+    # All forecasts for a passage become available together. Compute each
+    # event median once per group, then slice by completion time at issuance.
+    groups=defaultdict(lambda:defaultdict(list))
+    for _,done,key,stop,band,error,_,_ in sorted(clean,key=lambda x:x[1]):
+        for group in ((),(band,),(stop,band)):
+            groups[group][key].append(error)
+    ny=ZoneInfo('America/New_York')
+    histories={}
+    for group,events in groups.items():
+        times=[key[2] for key in events]
+        histories[group]=(times,[t.astimezone(ny).date() for t in times],
+                          [median(values) for values in events.values()])
+
+    def fit_window(group,lower,issued,minimum):
+        times,days,errors=histories[group]
+        start=bisect_left(times,lower)
+        end=bisect_left(times,issued)
+        if end-start<minimum or len(set(days[start:end]))<min_days:
+            return None
+        return _fit_errors(errors[start:end])
+
+    scored=[]; choices=Counter()
+    for issued,done,key,stop,band,error,source,horizon in sorted(clean,key=lambda x:x[0]):
         lower=issued-timedelta(days=lookback_days)
-        past=[r for r in past if r[1]>=lower]
-        all_history=defaultdict(list); horizon_history=defaultdict(list); local_history=defaultdict(list)
-        for _,d,k,s,h,e,_,_actual_h in past:
-            all_history[k].append(e)
-            if h==band:
-                horizon_history[k].append(e)
-                if s==stop:local_history[k].append(e)
-        def enough(history,n):
-            return len(history)>=n and len({k[2].astimezone(ZoneInfo('America/New_York')).date() for k in history})>=min_days
-        # Same comparison cohort for baseline calibration and candidate.
-        if not enough(all_history,min_global_events):continue
-        global_bias,global_half=_fit(all_history)
-        if enough(local_history,min_local_events):history=local_history; tier='stop_horizon'
-        elif enough(horizon_history,min_global_events):history=horizon_history;tier='horizon'
-        else:history=all_history;tier='global'
-        bias,half=_fit(history)
+        baseline=fit_window((),lower,issued,min_global_events)
+        if baseline is None:continue
+        global_bias,global_half=baseline
+        estimate=fit_window((stop,band),lower,issued,min_local_events)
+        tier='stop_horizon'
+        if estimate is None:
+            estimate=fit_window((band,),lower,issued,min_global_events)
+            tier='horizon'
+        if estimate is None:
+            estimate=baseline
+            tier='global'
+        bias,half=estimate
         choices[tier]+=1
         scored.append(dict(stop=stop,horizon=horizon,band=band,raw=abs(error),student=source,
                            globalError=abs(error-global_bias),localError=abs(error-bias),

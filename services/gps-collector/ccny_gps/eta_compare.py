@@ -11,6 +11,10 @@ import argparse
 import collections
 import bisect
 from datetime import datetime,timedelta
+import heapq
+from itertools import groupby
+from operator import itemgetter
+from contextlib import closing
 import json
 import random
 import sqlite3
@@ -24,6 +28,7 @@ from .eta_validation_audit import matched_coverage
 from .eta_direction_context import read_event_directions
 
 HORIZONS=(3,5,10)
+WINDOW_SECONDS=75
 MAX_PAIR_TIMESTAMP_DIFFERENCE_SECONDS=75
 
 
@@ -33,58 +38,54 @@ def timeparse(value:str)->datetime:
     return result
 
 
-def read_shadow_rows(dbpath:str)->list[dict]:
-    with sqlite3.connect(f"file:{dbpath}?mode=ro",uri=True) as db:
+def read_shadow_rows(dbpath:str):
+    with closing(sqlite3.connect(f"file:{dbpath}?mode=ro",uri=True)) as db:
         try:
             rows=db.execute(
                 """SELECT vehicle_id,stop_id,direction,generated_at,
                   source_observed_at,model,predicted_arrival_at,
                   earliest_at,latest_at,display_enabled FROM shadow_forecasts
                   WHERE source='student_public'
-                  ORDER BY generated_at"""
-            ).fetchall()
-        except sqlite3.OperationalError:return []
-    result=[]
-    for vehicle,stop,direction,generated,observed,method,eta,earliest,latest,enabled in rows:
-        try:
-            at=timeparse(generated)
-            fix=timeparse(observed)
-            arrival=timeparse(eta)
-            if not (fix<=at and abs((at-fix).total_seconds())<=35):
-                continue
-            result.append({
-                "vehicle":vehicle,"stop":stop,"direction":direction,
-                "at":at,"observedAt":fix,"eta":arrival,
-                "method":method,"enabled":bool(enabled),
-                "earliest":timeparse(earliest) if earliest else None,
-                "latest":timeparse(latest) if latest else None,
-            })
-        except (ValueError,TypeError):continue
-    return result
+                  ORDER BY vehicle_id,generated_at"""
+            )
+        except sqlite3.OperationalError:return
+        for vehicle,stop,direction,generated,observed,method,eta,earliest,latest,enabled in rows:
+            try:
+                at=timeparse(generated)
+                fix=timeparse(observed)
+                arrival=timeparse(eta)
+                if not (fix<=at and abs((at-fix).total_seconds())<=35):
+                    continue
+                yield {
+                    "vehicle":vehicle,"stop":stop,"direction":direction,
+                    "at":at,"observedAt":fix,"eta":arrival,
+                    "method":method,"enabled":bool(enabled),
+                    "earliest":timeparse(earliest) if earliest else None,
+                    "latest":timeparse(latest) if latest else None,
+                }
+            except (ValueError,TypeError):continue
 
 
-def read_student_rows(dbpath:str)->list[dict]:
-    with sqlite3.connect(f"file:{dbpath}?mode=ro",uri=True) as db:
+def read_student_rows(dbpath:str):
+    with closing(sqlite3.connect(f"file:{dbpath}?mode=ro",uri=True)) as db:
         try:
             rows=db.execute(
                 """SELECT vehicle_id,stop_id,direction,
                   forecast_generated_at,arrival_at,earliest_at,latest_at,source_enabled
                   FROM forecast_comparisons WHERE source='student_public'
-                  ORDER BY forecast_generated_at"""
-            ).fetchall()
-        except sqlite3.OperationalError:return []
-    result=[]
-    for vehicle,stop,direction,generated,eta,earliest,latest,enabled in rows:
-        try:
-            result.append({
-                "vehicle":vehicle,"stop":stop,"direction":direction,
-                "at":timeparse(generated),"eta":timeparse(eta),
-                "earliest":timeparse(earliest) if earliest else None,
-                "latest":timeparse(latest) if latest else None,
-                "enabled":bool(enabled)
-            })
-        except (ValueError,TypeError):continue
-    return result
+                  ORDER BY vehicle_id,forecast_generated_at"""
+            )
+        except sqlite3.OperationalError:return
+        for vehicle,stop,direction,generated,eta,earliest,latest,enabled in rows:
+            try:
+                yield {
+                    "vehicle":vehicle,"stop":stop,"direction":direction,
+                    "at":timeparse(generated),"eta":timeparse(eta),
+                    "earliest":timeparse(earliest) if earliest else None,
+                    "latest":timeparse(latest) if latest else None,
+                    "enabled":bool(enabled)
+                }
+            except (ValueError,TypeError):continue
 
 
 def summaries(rows:list[dict])->dict:
@@ -152,9 +153,14 @@ class _ForecastWindow:
 
 def evaluate_pairs(
     events:list[Pass],shadow:list[dict],student:list[dict],
-    horizons:tuple[int,...]=HORIZONS,window_seconds:int=75,
+    horizons:tuple[int,...]=HORIZONS,window_seconds:int=WINDOW_SECONDS,
     event_directions:dict[tuple,str]|None=None, profile_asof:datetime|None=None
 )->dict:
+    comparisons,eligible=_match(events,shadow,student,horizons,window_seconds,event_directions)
+    return _summarize(comparisons,eligible,horizons,profile_asof,len(events),len(shadow),len(student))
+
+
+def _match(events,shadow,student,horizons,window_seconds,event_directions):
     by_shadow:dict[tuple,list[dict]]=collections.defaultdict(list)
     by_student:dict[tuple,list[dict]]=collections.defaultdict(list)
     for row in shadow:
@@ -172,6 +178,7 @@ def evaluate_pairs(
         by_event[event.vehicle_id,event.stop_id].append(event)
     for track in by_event.values():
         track.sort(key=lambda e:e.timestamp)
+    times_by_stop={key:[e.timestamp for e in track] for key,track in by_event.items()}
     for event in events:
         event_direction=event_directions.get((event.vehicle_id,event.stop_id,event.timestamp))
         for horizon in horizons:
@@ -199,7 +206,7 @@ def evaluate_pairs(
                 # near the prediction. This guards against matching the next
                 # loop's forecast to the previous loop's actual arrival.
                 event_track=by_event[event.vehicle_id,event.stop_id]
-                event_times=[e.timestamp for e in event_track]
+                event_times=times_by_stop[event.vehicle_id,event.stop_id]
                 nearby_index=bisect.bisect_left(event_times,event.timestamp)
                 neighbors=event_track[max(0,nearby_index-1):nearby_index]+\
                           event_track[nearby_index+1:nearby_index+2]
@@ -238,6 +245,10 @@ def evaluate_pairs(
                     "vehicle":event.vehicle_id,"stop":event.stop_id,
                     "actualPass":event.timestamp.isoformat(),
                 })
+    return comparisons,shadow_eligible
+
+
+def _summarize(comparisons,shadow_eligible,horizons,profile_asof,event_count,shadow_count,student_count):
     output={}
     for method in (METHOD_MEDIAN,METHOD_SPEED):
         subset=[x for x in comparisons if x["method"]==method]
@@ -295,9 +306,9 @@ def evaluate_pairs(
     return {
         "liveCalibrationProfiles":profiles,
         "status":"No claim of superiority; matched GPS-proxy outcomes only",
-        "passageEvents":len(events),
-        "shadowStoredForecasts":len(shadow),
-        "studentStoredForecasts":len(student),
+        "passageEvents":event_count,
+        "shadowStoredForecasts":shadow_count,
+        "studentStoredForecasts":student_count,
         "sameForecastTimeToleranceSeconds":MAX_PAIR_TIMESTAMP_DIFFERENCE_SECONDS,
         "paired":output,
         "publicETAReleaseGateMet":False,
@@ -316,11 +327,35 @@ def report(gps_db:str,shadow_db:str,now:datetime|None=None)->dict:
     fixes=read_fixes(gps_db)
     events=gps_passes(fixes)
     directions=read_event_directions(gps_db,events)
-    result=evaluate_pairs(events,read_shadow_rows(shadow_db),
-                          read_student_rows(gps_db),event_directions=directions,profile_asof=now)
     if now is not None:
         from .eta_live_trial import score_trial
-        result['liveTrial']=score_trial(shadow_db,events,directions,fixes,now)
+        trial=score_trial(shadow_db,events,directions,fixes,now)
+    del fixes
+
+    # Matching never crosses vehicles. Both queries and gps_passes use vehicle
+    # order, so the seeded bootstrap still sees exactly the same event order.
+    by_vehicle=collections.defaultdict(list)
+    for event in events:
+        by_vehicle[event.vehicle_id].append(event)
+    vehicle=itemgetter("vehicle")
+    forecasts=heapq.merge(read_shadow_rows(shadow_db),read_student_rows(gps_db),key=vehicle)
+    comparisons=[]
+    eligible=collections.Counter()
+    shadow_count=student_count=0
+    for bus,rows in groupby(forecasts,vehicle):
+        shadow=[];student=[]
+        for row in rows:
+            if "method" in row:shadow.append(row)
+            else:student.append(row)
+        shadow_count+=len(shadow)
+        student_count+=len(student)
+        matches,counts=_match(by_vehicle[bus],shadow,student,HORIZONS,WINDOW_SECONDS,directions)
+        comparisons.extend(matches)
+        eligible.update(counts)
+        del shadow,student
+    result=_summarize(comparisons,eligible,HORIZONS,now,len(events),shadow_count,student_count)
+    if now is not None:
+        result['liveTrial']=trial
     result['attributedPassages']=len(directions)
     result['directionAttribution']='source moving context before GPS passage only; missing directions stay conservatively ambiguous'
     return result
