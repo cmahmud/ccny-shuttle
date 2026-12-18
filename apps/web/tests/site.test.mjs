@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 const read = (name) => readFileSync(new URL("../" + name, import.meta.url), "utf8");
 const html = read("index.html");
 const css = read("compact-v17.css") + "\n" + read("transit-v1.css");
-const js = read("compact-v21.js");
+const js = read("compact-v22.js");
 const worker = read("service-worker.js");
 
 test("single compact tracker has no large hero or multi-page navigation", () => {
@@ -41,10 +41,10 @@ test("page has one map and compact responsive mobile layout", () => {
 test("HTML references deployed versioned assets", () => {
   assert.match(html, /\/compact-v17\.css/);
   assert.match(html, /\/transit-v1\.css/);
-  assert.match(html, /\/compact-v21\.js/);
+  assert.match(html, /\/compact-v22\.js/);
   assert.match(js, /\.\/compact-core-v10\.js/);
-  assert.match(html, /\/service-worker\.js|\/compact-v21\.js/);
-  for (const file of ["compact-v17.css","transit-v1.css","compact-v21.js","compact-core-v10.js"]) {
+  assert.match(html, /\/service-worker\.js|\/compact-v22\.js/);
+  for (const file of ["compact-v17.css","transit-v1.css","compact-v22.js","compact-core-v10.js"]) {
     assert.ok(worker.includes("/" + file),file);
   }
 });
@@ -66,7 +66,7 @@ test("no guesses about ETAs or fake bus positions", () => {
 
 test("offline caching never stores current GPS", () => {
   assert.match(worker, /url\.pathname\.startsWith\("\/api\/"\)/);
-  assert.match(worker, /ccny-smart-shuttle-transit-v1/);
+  assert.match(worker, /ccny-smart-shuttle-transit-v2/);
   assert.doesNotMatch(worker,/APP_SHELL[^;]*\/api\/v1\/vehicles/s);
 });
 
@@ -78,7 +78,7 @@ test("documented official tracker, service hours, and directions present", () =>
 });
 
 test("active module dependencies use JS served with the correct MIME type", () => {
-  assert.match(html, /\/compact-v21\.js/);
+  assert.match(html, /\/compact-v22\.js/);
   assert.match(js, /\.\/compact-core-v10\.js/);
   assert.doesNotMatch(js, /from \"[^\"]+\.mjs\"/);
   assert.doesNotMatch(worker, /\/compact-core\.mjs/);
