@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const read = (name) => readFileSync(new URL("../" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const css = read("compact-v17.css") + "\n" + read("transit-v1.css");
+const css = read("transit-v2.css");
 const js = read("compact-v22.js");
 const worker = read("service-worker.js");
 
@@ -39,12 +39,12 @@ test("page has one map and compact responsive mobile layout", () => {
 });
 
 test("HTML references deployed versioned assets", () => {
-  assert.match(html, /\/compact-v17\.css/);
-  assert.match(html, /\/transit-v1\.css/);
+  assert.match(html, /\/transit-v2\.css/);
+  assert.doesNotMatch(html, /\/compact-v17\.css|\/transit-v1\.css/);
   assert.match(html, /\/compact-v22\.js/);
   assert.match(js, /\.\/compact-core-v10\.js/);
   assert.match(html, /\/service-worker\.js|\/compact-v22\.js/);
-  for (const file of ["compact-v17.css","transit-v1.css","compact-v22.js","compact-core-v10.js"]) {
+  for (const file of ["transit-v2.css","compact-v22.js","compact-core-v10.js"]) {
     assert.ok(worker.includes("/" + file),file);
   }
 });
@@ -66,7 +66,7 @@ test("no guesses about ETAs or fake bus positions", () => {
 
 test("offline caching never stores current GPS", () => {
   assert.match(worker, /url\.pathname\.startsWith\("\/api\/"\)/);
-  assert.match(worker, /ccny-smart-shuttle-transit-v2/);
+  assert.match(worker, /ccny-smart-shuttle-transit-v3/);
   assert.doesNotMatch(worker,/APP_SHELL[^;]*\/api\/v1\/vehicles/s);
 });
 
