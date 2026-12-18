@@ -1,6 +1,6 @@
 # Web Redesign: "Transit-App Clean" (`transit-v2.css`)
 
-Branch: `design/transit-clean` · Visual revamp only (no changes to ETA logic, API contracts, polling cadence, or files outside `apps/web/` except this doc).
+Branch: `design/transit-clean` · Visual revamp only (no changes to ETA logic, API contracts, polling cadence, or files outside `apps/web/` except this doc and the backlog).
 
 ## What changed and why
 
@@ -20,7 +20,7 @@ Branch: `design/transit-clean` · Visual revamp only (no changes to ETA logic, A
   - Removed the `BETA` pill and tinted square icon chrome.
   - Desktop shows `Official tracker ↗` in the header; phone moves it into the footer (`footer-official-mobile`) so the link is never duplicated on one viewport and narrow phones stay uncluttered.
 - **Tap targets and contrast (light theme only)**
-  - All interactive controls (`a`, `button`, `[role="tab"]`, Leaflet zoom buttons) are at least `44px × 44px`.
+  - The `44px × 44px` check covers page controls including stop tabs, page links, map actions and zoom buttons. Leaflet stop and bus markers, the popup close button and attribution links remain below 44px and are unchanged.
   - Audited computed text contrast across `360px`, `390px`, and `1280px`: minimum ratio `4.86:1` (WCAG AA compliant; zero failures).
 - **Cache busting (`apps/web/service-worker.js`)**
   - Stopped loading `compact-v17.css` and `transit-v1.css` from `index.html`; left old versioned files in place.
