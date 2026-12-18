@@ -53,9 +53,37 @@ function clearArrivalSnapshot() {
 }
 let arrivalExpanded = false;
 let inFlight = false;
+let pollTimer = null;
 // Public GPS is already source-timestamped and normally sampled ~12s apart.
- // 5s status refresh reduces *our own UI lag* without polling the source.
-const POLL_MS = 5000;
+// Poll every 5 s while at least one bus has fresh GPS, and slow down to 30 s
+// when the feed has no fresh vehicles or after a fetch error.
+export const POLL_MS = 5000;
+export const STALE_POLL_MS = 30000;
+
+// Reuse evaluateFeed()'s freshness decision (compact-core-v10.js validVehicle:
+// freshness === "fresh" and observedAgeSeconds <= 30) instead of inventing a new cutoff.
+export function nextPollDelayMs(result, failed = false) {
+  if (failed) return STALE_POLL_MS;
+  return result?.state === "live" && Array.isArray(result.vehicles) && result.vehicles.length > 0
+    ? POLL_MS
+    : STALE_POLL_MS;
+}
+
+function clearScheduledPoll() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function scheduleNextPoll(delayMs) {
+  clearScheduledPoll();
+  if (document.hidden) return;
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    if (!document.hidden) poll();
+  }, delayMs);
+}
 
 function status(label, state, message) {
   const top = $("top-status");
@@ -813,7 +841,9 @@ function drawBusMarkers(buses) {
 
 async function poll() {
   if (inFlight || document.hidden) return;
+  clearScheduledPoll();
   inFlight = true;
+  let nextDelay = STALE_POLL_MS;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6500);
   try {
@@ -871,7 +901,9 @@ async function poll() {
       arrivalSnapshot=restoreArrivalSnapshot();
     }
     setStatus(evaluated);
+    nextDelay = nextPollDelayMs(evaluated, false);
   } catch {
+    nextDelay = nextPollDelayMs(null, true);
     projectionSnapshot=null; // Offline: never replay dynamic projections.
     // Preserve *only* old, explicitly historical GPS reports during network
     // loss. Never replay an in-memory observation as live or predict an ETA.
@@ -885,6 +917,8 @@ async function poll() {
   } finally {
     clearTimeout(timeout);
     inFlight = false;
+    // Chain the next poll with setTimeout so the delay can switch between 5 s and 30 s.
+    if (!document.hidden) scheduleNextPoll(nextDelay);
   }
 }
 
@@ -903,45 +937,56 @@ function bindStopTabs() {
   });
 }
 
-bindStopTabs();
-$("arrival-more").addEventListener("click", () => {
-  arrivalExpanded = !arrivalExpanded;
-  renderArrivals();
-});
-$("map-buses").addEventListener("click", focusAllReportingBuses);
-$("map-history").addEventListener("click", () => {
-  showHistoricalPins = !showHistoricalPins;
-  setStatus(lastResult);
-  if (showHistoricalPins && historicalMarkers.size) {
-    frameMarkers([...historicalMarkers.values()]);
+function initApp() {
+  bindStopTabs();
+  $("arrival-more").addEventListener("click", () => {
+    arrivalExpanded = !arrivalExpanded;
+    renderArrivals();
+  });
+  $("map-buses").addEventListener("click", focusAllReportingBuses);
+  $("map-history").addEventListener("click", () => {
+    showHistoricalPins = !showHistoricalPins;
+    setStatus(lastResult);
+    if (showHistoricalPins && historicalMarkers.size) {
+      frameMarkers([...historicalMarkers.values()]);
+    }
+  });
+  $("map-reset").addEventListener("click", fitRouteOverview);
+  selectStop("125");
+  updateServiceAdvisory(lastResult);
+  initMap();
+  // Restore a tab-scoped last-known snapshot before requesting the latest
+  // source. Saved records are historical only; never classified live.
+  arrivalSnapshot = restoreArrivalSnapshot();
+  knownFleet = restoreLastPositions();
+  if (knownFleet.length) {
+    setStatus({state:"offline",label:"Checking GPS",
+      message:"Previous GPS reports available · NOT live",vehicles:[]});
   }
-});
-$("map-reset").addEventListener("click", fitRouteOverview);
-selectStop("125");
-updateServiceAdvisory(lastResult);
-initMap();
-// Restore a tab-scoped last-known snapshot before requesting the latest
-// source. Saved records are historical only; never classified live.
-arrivalSnapshot = restoreArrivalSnapshot();
-knownFleet = restoreLastPositions();
-if (knownFleet.length) {
-  setStatus({state:"offline",label:"Checking GPS",
-    message:"Previous GPS reports available · NOT live",vehicles:[]});
+  poll();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearScheduledPoll();
+      clearBusMarkers();
+      clearHistoricalMarkers();
+    } else {
+      // Poll immediately when returning to the tab, then continue at the right rate.
+      poll();
+    }
+  });
+  window.addEventListener("offline", () => {
+    if (!knownFleet.length) knownFleet = restoreLastPositions();
+    setStatus({ state: "offline", label: "Device offline",
+      message: knownFleet.length
+        ? "Saved last GPS reports · NOT live positions"
+        : "No internet · saved stop information only", vehicles: [] });
+  });
+  window.addEventListener("online", () => poll());
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {}));
+  }
 }
-poll();
-setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { clearBusMarkers(); clearHistoricalMarkers(); }
-  else poll();
-});
-window.addEventListener("offline", () => {
-  if (!knownFleet.length) knownFleet = restoreLastPositions();
-  setStatus({ state: "offline", label: "Device offline",
-    message: knownFleet.length
-      ? "Saved last GPS reports · NOT live positions"
-      : "No internet · saved stop information only", vehicles: [] });
-});
-window.addEventListener("online", () => poll());
-if ("serviceWorker" in navigator && window.isSecureContext) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {}));
+
+if (typeof document !== "undefined" && $("stop-tabs")) {
+  initApp();
 }
