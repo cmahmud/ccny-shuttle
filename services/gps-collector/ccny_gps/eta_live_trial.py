@@ -126,13 +126,17 @@ def record_trial(conn,source_db,predictions):
     return conn.total_changes-before
 
 
+def _trial_rows(shadow_db):
+    with closing(sqlite3.connect(f'file:{shadow_db}?mode=ro',uri=True)) as db:
+        try:rows=db.execute('SELECT model,vehicle_id,direction,stop_id,issued_at,recorded_at,arrival_at,earliest_at,latest_at,reference_arrival_at,reference_earliest_at,reference_latest_at FROM live_eta_trial ORDER BY issued_at')
+        except sqlite3.OperationalError:return
+        yield from rows
+
+
 def score_trial(shadow_db,events,directions,fixes,now):
     """First following passage, known matching direction, continuous observed track.
     One scored row per model/event/predicted lead band; count unscored rows too.
     """
-    with closing(sqlite3.connect(f'file:{shadow_db}?mode=ro',uri=True)) as db:
-        try:rows=db.execute('SELECT model,vehicle_id,direction,stop_id,issued_at,recorded_at,arrival_at,earliest_at,latest_at,reference_arrival_at,reference_earliest_at,reference_latest_at FROM live_eta_trial ORDER BY issued_at').fetchall()
-        except sqlite3.OperationalError:rows=[]
     passes=defaultdict(list); tracks=defaultdict(list)
     for e in events:passes[e.vehicle_id,e.stop_id].append(e)
     for f in fixes:tracks[f.vehicle_id].append(f.timestamp)
@@ -140,7 +144,7 @@ def score_trial(shadow_db,events,directions,fixes,now):
     for t in passes.values():t.sort(key=lambda e:e.timestamp)
     pass_times={k:[e.timestamp for e in v] for k,v in passes.items()}
     counts=defaultdict(Counter); scores=defaultdict(dict)
-    for model,bus,direction,stop,issued,recorded,arrival,lo,hi,ref,rlo,rhi in rows:
+    for model,bus,direction,stop,issued,recorded,arrival,lo,hi,ref,rlo,rhi in _trial_rows(shadow_db):
         c=counts[model];c['issued']+=1
         try:
             at=_time(issued); stored=_time(recorded); eta=_time(arrival)

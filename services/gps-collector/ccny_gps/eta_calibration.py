@@ -5,6 +5,7 @@ This experiment does not change the live ETA worker or student-facing UI.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 import collections
 from datetime import datetime,timedelta,timezone
 import statistics
@@ -45,6 +46,8 @@ def walk_forward_calibration(rows:list[dict],min_completed_events:int=25,
         except (ValueError,TypeError,KeyError,OverflowError):continue
     prior=[(event_time,statistics.median(by_event[key]))
            for key,event_time in events.items()]
+    prior.sort(key=lambda pair:pair[0])
+    times=[at for at,_ in prior]
     scored=[]
     for r in rows:
         try:
@@ -54,7 +57,7 @@ def walk_forward_calibration(rows:list[dict],min_completed_events:int=25,
             if not -180<signed<180 or issued>completed:continue
         except (ValueError,TypeError,KeyError,OverflowError):continue
         lower=issued-timedelta(days=lookback_days)
-        available=[(at,error) for at,error in prior if lower<=at<issued]
+        available=prior[bisect_left(times,lower):bisect_left(times,issued)]
         if len(available)<min_completed_events or len({at.date() for at,_ in available})<min_distinct_days:
             continue
         historical=[error for _,error in available]
