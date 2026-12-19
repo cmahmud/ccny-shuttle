@@ -93,10 +93,17 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual((root / "pull.log").read_text().count(": OK"), 42)
 
     def test_remote_pull_all_pending_files(self):
+        self.check_remote_pull(False)
+
+    def test_remote_pull_with_sudo(self):
+        self.check_remote_pull(True)
+
+    def check_remote_pull(self, sudo):
         config = self.data / ".config"
         config.mkdir()
         (config / "ccny-shuttle-backup.env").write_text(
             f"REMOTE_DIR='{self.out}'\nREMOTE_USER=stub\nHOST=stub\nKEY=stub\n"
+            + ("REMOTE_SUDO=1\n" if sudo else "")
         )
         ssh = self.data / "ssh"
         ssh.write_text("""#!/bin/bash
@@ -104,11 +111,22 @@ set -eu
 # Emulate SSH buffering stdin even when the remote command ignores it.
 cat >> "$HOME/forwarded"
 sha256sum() { shasum -a 256 "$@"; }
+echo "${!#}" >> "$HOME/commands"
+sudo() {
+    [[ $1 == -n ]]
+    shift
+    if [[ $1 == sh && $2 == -c ]]; then
+        (eval "$3")
+    else
+        "$@"
+    fi
+}
 eval "${!#}" < "$HOME/forwarded"
 """)
         ssh.chmod(0o700)
         env = dict(os.environ, HOME=str(self.data), PATH=f"{self.data}:{os.environ['PATH']}")
         root = self.data / "CCNY Shuttle Backups"
+        env.pop("REMOTE_SUDO", None)
         for days in ((1,), (2, 3)):
             expected = {}
             for day in days:
@@ -123,6 +141,12 @@ eval "${!#}" < "$HOME/forwarded"
             self.assertEqual(result.returncode, 0, log)
             self.assertEqual([p.name for p in expected if not p.exists()], [])
             self.assertEqual((self.data / "forwarded").read_bytes(), b"")
+            commands = (self.data / "commands").read_text().splitlines()
+            if sudo:
+                self.assertTrue(commands[0].startswith("sudo -n sh -c 'cd "))
+                self.assertTrue(all(cmd.startswith("sudo -n ") for cmd in commands))
+            else:
+                self.assertFalse(any("sudo" in cmd for cmd in commands))
             for path, name in expected.items():
                 self.assertEqual(path.read_text(), name)
                 self.assertIn(f"{name}: OK", log)

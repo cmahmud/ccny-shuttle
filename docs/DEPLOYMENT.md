@@ -83,7 +83,7 @@ sudo systemctl enable --now ccny-shuttle-backup.timer
 systemctl list-timers ccny-shuttle-backup.timer
 ```
 
-On the Mac, use an existing SSH account with read access to the private snapshots and a previously verified host key. Keep the directory private. If that access is unavailable, arrange it before enabling the job. Fill in the placeholders in the editor. The first pull must succeed before loading launchd. It checks server SHA-256 hashes, keeps 30 stamps under `~/CCNY Shuttle Backups/<STAMP>/`, and logs to `pull.log` there in the parent directory. The job runs at 06:30 Mac local time or on wake.
+On the Mac, use an existing SSH account with a previously verified host key. If the SSH account differs from the service account and has passwordless sudo, set `REMOTE_SUDO=1`. Otherwise the account needs direct read access to the private snapshots. Keep the directory private. If that access is unavailable, arrange it before enabling the job. Fill in the placeholders in the editor. The first pull must succeed before loading launchd. It checks server SHA-256 hashes, keeps 30 stamps under `~/CCNY Shuttle Backups/<STAMP>/`, and logs to `pull.log` there in the parent directory. The job runs at 06:30 Mac local time or on wake.
 
 ```bash
 mkdir -p "$HOME/.config" "$HOME/Library/LaunchAgents"
