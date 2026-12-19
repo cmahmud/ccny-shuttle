@@ -1,7 +1,6 @@
 """Headline ETA error metric for the frozen evaluation.
 
-YOU WRITE THIS ONE BY HAND. The tests in tests/test_eta_metric.py define
-exactly what it must do; run them with:
+The tests in tests/test_eta_metric.py define what it must do; run them with:
 
     python3 -m unittest services/gps-collector/tests/test_eta_metric.py -v
 
@@ -30,4 +29,20 @@ Spec for error_summary(errors):
 
 
 def error_summary(errors: list[float]) -> dict:
-    raise NotImplementedError("Write this by hand; see the spec above.")
+    n = len(errors)
+    if n == 0:
+        return {"n": 0, "median_minutes": None, "p90_minutes": None}
+    if any(e < 0 for e in errors):
+        raise ValueError("ETA errors must be non-negative")
+    ordered = sorted(errors)
+    mid = n // 2
+    if n % 2 == 1:
+        median = ordered[mid]
+    else:
+        median = (ordered[mid - 1] + ordered[mid]) / 2
+    p90_rank = (9 * n + 9) // 10  # ceil(0.9 * n), 1-based
+    return {
+        "n": n,
+        "median_minutes": median,
+        "p90_minutes": ordered[p90_rank - 1],
+    }
