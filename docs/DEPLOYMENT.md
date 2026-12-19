@@ -63,3 +63,65 @@ The public homepage now loads `/compact-v1.css` and `/compact-v1.js`, which impo
 The release has **no change** to Nginx, public TLS, the GPS API path `/api/v1/vehicles`, the local shuttle backend port `8766`, or OmniRoute's separate port `23128`. Revert just `/var/www/shuttle.syndrid.com/index.html` and the prior service worker if rollback is necessary.
 
 The absence of live Samsara GPS data is intentional and displayed as unavailable, not converted into fabricated arrival times.
+
+## Backups and restore
+
+Run these Bash commands from the reviewed checkout on the VPS. Derive the existing service account from the data directory and transfer ownership of the private manual snapshots too. The timer runs at 04:30 New York time and catches up after downtime. Each database is consistent independently. The newest 14 UTC stamps per file type remain in `/var/backups/ccny-shuttle`.
+
+```bash
+b=/var/backups/ccny-shuttle
+owner=$(stat -c '%U:%G' /var/lib/ccny-shuttle)
+sudo install -d -m 0700 "$b"
+sudo chown -R "$owner" "$b"
+sudo find "$b" -type f -exec chmod 0600 {} +
+sudo install -D -m 0644 infra/backup/snapshot.py /opt/ccny-shuttle/backup/snapshot.py
+sudo install -m 0644 infra/systemd/ccny-shuttle-backup.{service,timer} /etc/systemd/system/
+sudo systemd-analyze verify /etc/systemd/system/ccny-shuttle-backup.{service,timer}
+sudo systemctl daemon-reload
+sudo systemctl start ccny-shuttle-backup.service
+sudo systemctl enable --now ccny-shuttle-backup.timer
+systemctl list-timers ccny-shuttle-backup.timer
+```
+
+On the Mac, use an existing SSH account with read access to the private snapshots and a previously verified host key. Keep the directory private. If that access is unavailable, arrange it before enabling the job. Fill in the placeholders in the editor. The first pull must succeed before loading launchd. It checks server SHA-256 hashes, keeps 30 stamps under `~/CCNY Shuttle Backups/<STAMP>/`, and logs to `pull.log` there in the parent directory. The job runs at 06:30 Mac local time or on wake.
+
+```bash
+mkdir -p "$HOME/.config" "$HOME/Library/LaunchAgents"
+cfg="$HOME/.config/ccny-shuttle-backup.env"
+install -m 600 infra/backup/ccny-shuttle-backup.env.example "$cfg"
+vi "$cfg"
+install -m 700 infra/backup/pull_backups.sh "$HOME/.config/pull_backups.sh"
+bash "$HOME/.config/pull_backups.sh" && tail "$HOME/CCNY Shuttle Backups/pull.log"
+plist="$HOME/Library/LaunchAgents/com.ccnyshuttle.backup-pull.plist"
+sed "s|__HOME__|$HOME|g" infra/backup/com.ccnyshuttle.backup-pull.plist.example > "$plist"
+plutil -lint "$plist" && launchctl bootstrap "gui/$(id -u)" "$plist"
+```
+
+To restore, choose a UTC stamp such as `YYYYMMDDTHHMMZ`. For an off-site copy, transfer it privately to the VPS and compare Mac `shasum -a 256` with VPS `sha256sum` first. In a privileged Bash shell run the following for `gps` or `eta-shadow`. Record which services were active and restart only those. Keep the old database and its matching WAL together for rollback. On failure leave writers stopped until the database is verified or rolled back.
+
+```bash
+set -euo pipefail
+read -rp 'UTC stamp? ' stamp
+name=gps
+cd /var/lib/ccny-shuttle
+db="$name.sqlite3"
+archive="/var/backups/ccny-shuttle/$name-$stamp.sqlite3.gz"
+stage=$(mktemp -d .restore.XXXXXXXX)
+gzip -dc "$archive" > "$stage/new"
+test "$(sqlite3 "$stage/new" 'PRAGMA integrity_check')" = ok
+chown --reference="$db" "$stage/new"
+chmod 0600 "$stage/new"
+active=()
+for unit in ccny-shuttle-{collector,public-relay,eta-shadow,status}.service ccny-shuttle-backup.timer; do
+    if systemctl is-active --quiet "$unit"; then active+=("$unit"); fi
+done
+systemctl stop ccny-shuttle-backup.timer ccny-shuttle-backup.service
+systemctl stop ccny-shuttle-{collector,public-relay,eta-shadow,status}.service
+for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+    if test -e "$file"; then mv "$file" "$stage/"; fi
+done
+mv "$stage/new" "$db"
+if (( ${#active[@]} )); then systemctl start "${active[@]}"; fi
+```
+
+If needed, restore `eta-evaluation-<STAMP>.json` as `eta-evaluation.json` with the same service ownership and mode 0600 while the shadow worker is stopped.

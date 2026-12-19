@@ -1,0 +1,25 @@
+[Unit]
+Description=CCNY Shuttle verified database snapshots
+
+[Service]
+Type=oneshot
+User=ccnyshuttle
+Group=ccnyshuttle
+ExecStart=/usr/bin/python3 /opt/ccny-shuttle/backup/snapshot.py
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=1h
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/backups/ccny-shuttle
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=128M
+CPUQuota=40%
+TasksMax=16
