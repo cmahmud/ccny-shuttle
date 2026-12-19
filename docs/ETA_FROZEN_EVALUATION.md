@@ -1,7 +1,6 @@
 # Frozen five-minute ETA evaluation
 
-Choose the dates before looking at the scores. From the repository root,
-after completing the student exercise in `eta_metric.py`, run
+Choose the dates before looking at the scores. From the repository root, run
 
 ```sh
 cd services/gps-collector
@@ -40,3 +39,17 @@ Each draw keeps both errors for a passage together. Subtract the baseline
 median from the model median in each sample and take the 2.5th and 97.5th
 percentiles. Negative values favor the model. Trips on the same day may be
 correlated, so a short collection period limits what the interval tells us.
+
+## Result, 2026-12-18
+
+Run on a backup of the server databases taken 2026-12-19 00:14 UTC, with
+`--since 2026-11-12` and no `--until` (the window chosen for the first run).
+
+| | Model | Student tracker |
+|---|---|---|
+| Median absolute error | 1.69 min | 1.98 min |
+| 90th percentile | 3.54 min | 4.63 min |
+
+1,023 paired trips over 23 New York service dates. The 95% interval for the
+model median minus the baseline median is -0.45 to -0.13 minutes. Trips on
+the same day are not independent, so this interval is likely too narrow.
