@@ -61,7 +61,7 @@ def load_profiles(path):
 def calibrate(base, artifact):
     try:
         at=_time(artifact['asOf']); now=base.generated_at
-        if not 0<(now-at).total_seconds()<=43200:return None
+        if not 0<(now-at).total_seconds()<=timedelta(days=7).total_seconds():return None
         profiles=artifact['profiles']; band=predicted_lead_band(now,base.predicted_arrival_at)
         if not band or 'global' not in profiles:return None
         group=profiles.get('stop:'+base.stop_id+':'+band) or profiles.get('band:'+band) or profiles['global']

@@ -27,7 +27,10 @@ class LiveTrialTests(unittest.TestCase):
         p=calibrate(base(),a);self.assertIsNone(p) # artifact must precede issuance
         p=calibrate(base(T+timedelta(seconds=1)),a)
         self.assertEqual(p.predicted_arrival_at,T+timedelta(minutes=2,seconds=1))
-        self.assertIsNone(calibrate(base(T+timedelta(days=1)),a))
+        self.assertIsNotNone(calibrate(base(T+timedelta(days=1)),a))
+        self.assertIsNotNone(calibrate(base(T+timedelta(days=7)),a))
+        self.assertIsNone(calibrate(base(T+timedelta(days=7,seconds=1)),a))
+        self.assertIsNone(calibrate(base(),{}))
     def test_downstream_is_directional_and_no_future_segments(self):
         segments=[Segment('bus','marshak','145','NB',360,T-timedelta(days=1+i%3,minutes=i*7)) for i in range(15)]
         result=downstream(base(),segments,RouteCatalog.load())
