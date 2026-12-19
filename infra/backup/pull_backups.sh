@@ -17,7 +17,7 @@ else
     source "$HOME/.config/ccny-shuttle-backup.env"
     [[ $REMOTE_DIR =~ ^/[a-zA-Z0-9_./-]+$ ]]
     remote=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i "$KEY" "$REMOTE_USER@$HOST")
-    "${remote[@]}" "cd '$REMOTE_DIR' && sha256sum gps-*.sqlite3.gz eta-shadow-*.sqlite3.gz eta-evaluation-*.json" >"$work/list"
+    "${remote[@]}" "cd '$REMOTE_DIR' && sha256sum gps-*.sqlite3.gz eta-shadow-*.sqlite3.gz eta-evaluation-*.json" </dev/null >"$work/list"
 fi
 
 pattern='^((gps|eta-shadow)-[0-9]{8}T[0-9]{4}Z\.sqlite3\.gz|eta-evaluation-[0-9]{8}T[0-9]{4}Z\.json)$'
@@ -33,7 +33,7 @@ while read -r digest file; do
     if [[ ${1:-} == --local ]]; then
         cp "$local_dir/$file" "$work/$file"
     else
-        "${remote[@]}" "cat '$REMOTE_DIR/$file'" >"$work/$file"
+        "${remote[@]}" "cat '$REMOTE_DIR/$file'" </dev/null >"$work/$file"
     fi
     (cd "$work" && echo "$digest  $file" | shasum -a 256 -c -)
     mv "$work/$file" "$dir/$file"

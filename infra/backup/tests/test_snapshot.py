@@ -91,3 +91,38 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse((root / "19990101T0000Z").exists())
         self.assertEqual(len(list(root.glob("*Z/*"))), 42)
         self.assertEqual((root / "pull.log").read_text().count(": OK"), 42)
+
+    def test_remote_pull_all_pending_files(self):
+        config = self.data / ".config"
+        config.mkdir()
+        (config / "ccny-shuttle-backup.env").write_text(
+            f"REMOTE_DIR='{self.out}'\nREMOTE_USER=stub\nHOST=stub\nKEY=stub\n"
+        )
+        ssh = self.data / "ssh"
+        ssh.write_text("""#!/bin/bash
+set -eu
+# Emulate SSH buffering stdin even when the remote command ignores it.
+cat >> "$HOME/forwarded"
+sha256sum() { shasum -a 256 "$@"; }
+eval "${!#}" < "$HOME/forwarded"
+""")
+        ssh.chmod(0o700)
+        env = dict(os.environ, HOME=str(self.data), PATH=f"{self.data}:{os.environ['PATH']}")
+        root = self.data / "CCNY Shuttle Backups"
+        for days in ((1,), (2, 3)):
+            expected = {}
+            for day in days:
+                stamp = f"200001{day:02}T0000Z"
+                for name in (f"gps-{stamp}.sqlite3.gz", f"eta-shadow-{stamp}.sqlite3.gz",
+                             f"eta-evaluation-{stamp}.json"):
+                    (self.out / name).write_text(name)
+                    expected[root / stamp / name] = name
+            result = subprocess.run(["/bin/bash", BASE / "pull_backups.sh"],
+                                    env=env, input=b"caller input")
+            log = (root / "pull.log").read_text()
+            self.assertEqual(result.returncode, 0, log)
+            self.assertEqual([p.name for p in expected if not p.exists()], [])
+            self.assertEqual((self.data / "forwarded").read_bytes(), b"")
+            for path, name in expected.items():
+                self.assertEqual(path.read_text(), name)
+                self.assertIn(f"{name}: OK", log)
