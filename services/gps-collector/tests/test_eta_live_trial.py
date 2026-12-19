@@ -1,5 +1,6 @@
 """Issuance-time trial contracts; synthetic records never touch production."""
 import sqlite3,tempfile,unittest
+import json
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from sys import path
@@ -31,6 +32,29 @@ class LiveTrialTests(unittest.TestCase):
         self.assertIsNotNone(calibrate(base(T+timedelta(days=7)),a))
         self.assertIsNone(calibrate(base(T+timedelta(days=7,seconds=1)),a))
         self.assertIsNone(calibrate(base(),{}))
+    def test_load_profiles_missing_and_invalid_json(self):
+        with tempfile.TemporaryDirectory() as temp:
+            missing=Path(temp)/'missing.json'
+            self.assertEqual(load_profiles(str(missing)),{})
+            bad=Path(temp)/'bad.json';bad.write_text('{not json')
+            self.assertEqual(load_profiles(str(bad)),{})
+    def test_load_profiles_wrong_shapes_return_empty(self):
+        cases=[None,[],'x',{'matchedComparison':None},{'matchedComparison':{'liveCalibrationProfiles':[]}}]
+        with tempfile.TemporaryDirectory() as temp:
+            for i,case in enumerate(cases):
+                path=Path(temp)/f'{i}.json';path.write_text(json.dumps(case))
+                with self.subTest(case=case):
+                    self.assertEqual(load_profiles(str(path)),{})
+    def test_calibrate_rejects_wrong_shape_artifact(self):
+        now=base(T+timedelta(seconds=1))
+        self.assertIsNone(calibrate(now,{'asOf':T.isoformat(),'profiles':['global']}))
+        self.assertIsNone(calibrate(now,[]))
+    def test_load_profiles_valid_artifact_loads(self):
+        profiles={'global':{'biasMinutes':1.0,'halfWidthMinutes':4.0,'events':30,'days':3}}
+        artifact={'matchedComparison':{'liveCalibrationProfiles':profiles}}
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'ok.json';path.write_text(json.dumps(artifact))
+            self.assertEqual(load_profiles(str(path)),profiles)
     def test_downstream_is_directional_and_no_future_segments(self):
         segments=[Segment('bus','marshak','145','NB',360,T-timedelta(days=1+i%3,minutes=i*7)) for i in range(15)]
         result=downstream(base(),segments,RouteCatalog.load())

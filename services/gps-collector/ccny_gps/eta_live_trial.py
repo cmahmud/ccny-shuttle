@@ -54,16 +54,22 @@ def fit_profiles(rows, asof):
 
 def load_profiles(path):
     try:
-        with open(path) as f:return json.load(f).get('matchedComparison',{}).get('liveCalibrationProfiles',{})
+        with open(path) as f:artifact=json.load(f)
     except (OSError,ValueError,TypeError):return {}
+    if not isinstance(artifact,dict):return {}
+    matched=artifact.get('matchedComparison')
+    if not isinstance(matched,dict):return {}
+    profiles=matched.get('liveCalibrationProfiles')
+    return profiles if isinstance(profiles,dict) else {}
 
 
 def calibrate(base, artifact):
     try:
+        if not isinstance(artifact,dict):return None
         at=_time(artifact['asOf']); now=base.generated_at
         if not 0<(now-at).total_seconds()<=timedelta(days=7).total_seconds():return None
         profiles=artifact['profiles']; band=predicted_lead_band(now,base.predicted_arrival_at)
-        if not band or 'global' not in profiles:return None
+        if not isinstance(profiles,dict) or not band or 'global' not in profiles:return None
         group=profiles.get('stop:'+base.stop_id+':'+band) or profiles.get('band:'+band) or profiles['global']
         bias=float(group['biasMinutes']); half=float(group['halfWidthMinutes'])
         if not math.isfinite(bias) or not math.isfinite(half) or not 0.5<=half<=45 or abs(bias)>30:return None
